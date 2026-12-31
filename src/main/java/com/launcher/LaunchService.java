@@ -8,6 +8,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class LaunchService {
+    private final Path baseMcDir = Path.of(System.getProperty("user.home"), ".minecraft");
     private final Path gameDir;
     private String maxMemory = "2G";
     private String customJavaPath = "";
@@ -25,13 +26,15 @@ public class LaunchService {
     }
 
     public List<String> buildLaunchCommand(String versionId, String username, String uuid, String accessToken) throws Exception {
-        Path versionDir = gameDir.resolve("versions").resolve(versionId);
+        Path versionDir = resolveVersionDir(versionId);
         JsonObject versionJson = JsonParser.parseString(
                 Files.readString(versionDir.resolve(versionId + ".json"))).getAsJsonObject();
 
         String osType = currentOsType();
         Path natives = versionDir.resolve("natives");
         String classpath = buildClasspath(versionJson, versionDir, versionId, osType);
+        Path librariesDir = resolveResourceDir("libraries");
+        Path assetsDir = resolveResourceDir("assets");
 
         Map<String, String> ph = new HashMap<>();
         ph.put("${auth_player_name}", username);
@@ -44,8 +47,8 @@ public class LaunchService {
         ph.put("${version_name}", versionId);
         ph.put("${version_type}", versionJson.has("type") ? versionJson.get("type").getAsString() : "release");
         ph.put("${game_directory}", gameDir.toAbsolutePath().toString());
-        ph.put("${assets_root}", gameDir.resolve("assets").toAbsolutePath().toString());
-        ph.put("${game_assets}", gameDir.resolve("assets/virtual/legacy").toAbsolutePath().toString());
+        ph.put("${assets_root}", assetsDir.toAbsolutePath().toString());
+        ph.put("${game_assets}", assetsDir.resolve("virtual/legacy").toAbsolutePath().toString());
         ph.put("${assets_index_name}", versionJson.has("assetIndex")
                 ? versionJson.getAsJsonObject("assetIndex").get("id").getAsString() : "legacy");
         ph.put("${natives_directory}", natives.toAbsolutePath().toString());
@@ -53,7 +56,7 @@ public class LaunchService {
         ph.put("${launcher_version}", "0.1.0");
         ph.put("${classpath}", classpath);
         ph.put("${classpath_separator}", System.getProperty("path.separator"));
-        ph.put("${library_directory}", gameDir.resolve("libraries").toAbsolutePath().toString());
+        ph.put("${library_directory}", librariesDir.toAbsolutePath().toString());
         ph.put("${user_properties}", "{}");
 
         List<String> cmd = new ArrayList<>();
@@ -94,6 +97,20 @@ public class LaunchService {
         return cmd;
     }
 
+    private Path resolveVersionDir(String versionId) {
+        Path local = gameDir.resolve("versions").resolve(versionId);
+        if (Files.isDirectory(local)) return local;
+        Path base = baseMcDir.resolve("versions").resolve(versionId);
+        if (Files.isDirectory(base)) return base;
+        return local;
+    }
+
+    private Path resolveResourceDir(String name) {
+        Path local = gameDir.resolve(name);
+        if (Files.isDirectory(local)) return local;
+        return baseMcDir.resolve(name);
+    }
+
     private List<String> collectArgs(JsonArray arr, Map<String, String> ph, String osType) {
         List<String> out = new ArrayList<>();
         for (JsonElement el : arr) {
@@ -104,7 +121,9 @@ public class LaunchService {
                 if (!rulesMatch(obj.getAsJsonArray("rules"), osType)) continue;
                 JsonElement v = obj.get("value");
                 if (v.isJsonArray()) {
-                    for (JsonElement e2 : v.getAsJsonArray()) out.add(replacePlaceholders(e2.getAsString(), ph));
+                    for (JsonElement e2 : v.getAsJsonArray()) {
+                        out.add(replacePlaceholders(e2.getAsString(), ph));
+                    }
                 } else {
                     out.add(replacePlaceholders(v.getAsString(), ph));
                 }
@@ -131,6 +150,7 @@ public class LaunchService {
     }
 
     private String buildClasspath(JsonObject versionJson, Path versionDir, String versionId, String osType) {
+        Path librariesDir = resolveResourceDir("libraries");
         List<String> entries = new ArrayList<>();
         JsonArray libs = versionJson.getAsJsonArray("libraries");
         if (libs != null) {
@@ -138,13 +158,15 @@ public class LaunchService {
                 JsonObject lib = el.getAsJsonObject();
                 if (!rulesMatch(lib.getAsJsonArray("rules"), osType)) continue;
                 JsonObject downloads = lib.getAsJsonObject("downloads");
-                if (downloads != null && downloads.has("artifact")) {
-                    String path = downloads.getAsJsonObject("artifact").get("path").getAsString();
-                    entries.add(gameDir.resolve("libraries").resolve(path).toAbsolutePath().toString());
+                if (downloads != null) {
+                    if (downloads.has("artifact")) {
+                        String path = downloads.getAsJsonObject("artifact").get("path").getAsString();
+                        entries.add(librariesDir.resolve(path).toAbsolutePath().toString());
+                    }
                 } else if (lib.has("name")) {
                     String mavenPath = mavenPath(lib.get("name").getAsString());
                     if (mavenPath != null) {
-                        entries.add(gameDir.resolve("libraries").resolve(mavenPath).toAbsolutePath().toString());
+                        entries.add(librariesDir.resolve(mavenPath).toAbsolutePath().toString());
                     }
                 }
             }
@@ -221,21 +243,22 @@ public class LaunchService {
     }
 
     private Path findMojangRuntime(String component) {
-        Path base = gameDir.resolve("runtime").resolve(component);
-        if (!Files.isDirectory(base)) return null;
         String exe = isWindows() ? "java.exe" : "java";
-        try (var stream = Files.list(base)) {
-            for (Path osDir : stream.filter(Files::isDirectory).collect(Collectors.toList())) {
-                Path p = osDir.resolve(component).resolve("bin").resolve(exe);
-                if (Files.isExecutable(p)) return p;
-                for (String sub : new String[]{"jre", "java-runtime"}) {
-                    Path p2 = osDir.resolve(sub).resolve("bin").resolve(exe);
-                    if (Files.isExecutable(p2)) return p2;
+        for (Path base : new Path[]{gameDir.resolve("runtime").resolve(component), baseMcDir.resolve("runtime").resolve(component)}) {
+            if (!Files.isDirectory(base)) continue;
+            try (var stream = Files.list(base)) {
+                for (Path osDir : stream.filter(Files::isDirectory).collect(Collectors.toList())) {
+                    Path p = osDir.resolve(component).resolve("bin").resolve(exe);
+                    if (Files.isExecutable(p)) return p;
+                    for (String sub : new String[]{"jre", "java-runtime"}) {
+                        Path p2 = osDir.resolve(sub).resolve("bin").resolve(exe);
+                        if (Files.isExecutable(p2)) return p2;
+                    }
+                    Path p3 = osDir.resolve("bin").resolve(exe);
+                    if (Files.isExecutable(p3)) return p3;
                 }
-                Path p3 = osDir.resolve("bin").resolve(exe);
-                if (Files.isExecutable(p3)) return p3;
-            }
-        } catch (Exception ignored) {}
+            } catch (Exception ignored) {}
+        }
         return null;
     }
 
@@ -340,14 +363,6 @@ public class LaunchService {
     }
 
     private int currentMajorVersion() {
-        String v = System.getProperty("java.version");
-        if (v.startsWith("1.")) {
-            int end = v.indexOf('.', 2);
-            if (end < 0) end = v.length();
-            return Integer.parseInt(v.substring(2, end));
-        }
-        int end = v.indexOf('.');
-        if (end < 0) end = v.length();
-        return Integer.parseInt(v.substring(0, end));
+        return parseMajor(System.getProperty("java.version"));
     }
 }

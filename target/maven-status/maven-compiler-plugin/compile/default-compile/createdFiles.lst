@@ -1,0 +1,7 @@
+com\launcher\LaunchService.class
+com\launcher\Downloader$DownloadTask.class
+com\launcher\Downloader.class
+com\launcher\Launcher.class
+com\launcher\MinecraftLauncher.class
+com\launcher\MinecraftLauncher$LauncherConfig.class
+com\launcher\MinecraftLauncher$1.class

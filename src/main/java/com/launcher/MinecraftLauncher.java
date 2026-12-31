@@ -13,6 +13,8 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -22,6 +24,8 @@ import java.util.regex.Pattern;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -141,8 +145,6 @@ public class MinecraftLauncher extends Application {
 
     @Override
     public void start(Stage stage) {
-        applyAuroraWin11Theme();
-
         if (Runtime.version().feature() < 21) {
             Alert alert = new Alert(Alert.AlertType.WARNING,
                     "CWL 需要 Java 21 及以上版本运行，当前为 Java " + Runtime.version().feature(),
@@ -156,18 +158,18 @@ public class MinecraftLauncher extends Application {
         stage.initStyle(StageStyle.TRANSPARENT);
 
         root = new StackPane();
-        root.getStyleClass().add("win11-root");
+        root.getStyleClass().add("pcl-root");
 
         rootClip = new Rectangle();
-        rootClip.setArcWidth(16);
-        rootClip.setArcHeight(16);
+        rootClip.setArcWidth(10);
+        rootClip.setArcHeight(10);
         rootClip.widthProperty().bind(root.widthProperty());
         rootClip.heightProperty().bind(root.heightProperty());
         root.setClip(rootClip);
 
         statusLabel = new Label("就绪");
-        statusLabel.getStyleClass().add("win11-status");
-        statusLabel.setPadding(new Insets(8, 18, 10, 18));
+        statusLabel.getStyleClass().add("pcl-status");
+        statusLabel.setPadding(new Insets(6, 18, 8, 18));
         statusLabel.setMaxWidth(Double.MAX_VALUE);
 
         contentPane = new StackPane();
@@ -187,7 +189,7 @@ public class MinecraftLauncher extends Application {
 
         Scene scene = new Scene(root, 960, 620);
         scene.setFill(Color.TRANSPARENT);
-        scene.getStylesheets().add(getWin11Css());
+        scene.getStylesheets().add(getPclCss());
 
         stage.setScene(scene);
         stage.setMinWidth(820);
@@ -205,15 +207,48 @@ public class MinecraftLauncher extends Application {
         stopTerracotta(false);
     }
 
-    // ==================== 配置 ====================
+    // ==================== 目录与配置 ====================
 
     private void resolveLauncherDir() {
-        try {
-            launcherDir = Path.of(MinecraftLauncher.class.getProtectionDomain()
-                    .getCodeSource().getLocation().toURI()).getParent();
-        } catch (Exception ignored) {
-            launcherDir = Path.of(System.getProperty("user.dir"));
+        String appPath = System.getProperty("jpackage.app-path");
+        if (appPath != null && !appPath.isBlank()) {
+            Path exe = Path.of(appPath).toAbsolutePath().normalize();
+            if (exe.getParent() != null) {
+                launcherDir = exe.getParent();
+                return;
+            }
         }
+
+        try {
+            Path codeSource = Path.of(MinecraftLauncher.class.getProtectionDomain()
+                    .getCodeSource().getLocation().toURI());
+            Path dir = Files.isDirectory(codeSource) ? codeSource : codeSource.getParent();
+
+            if (dir != null && dir.getFileName() != null
+                    && "app".equalsIgnoreCase(dir.getFileName().toString())
+                    && dir.getParent() != null) {
+                launcherDir = dir.getParent();
+                return;
+            }
+
+            launcherDir = findProjectRoot(dir);
+        } catch (Exception ignored) {
+            launcherDir = findProjectRoot(Path.of(System.getProperty("user.dir")));
+        }
+    }
+
+    private Path findProjectRoot(Path start) {
+        if (start == null) {
+            return Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize();
+        }
+        Path cur = start.toAbsolutePath().normalize();
+        for (int i = 0; i < 6 && cur != null; i++) {
+            if (Files.exists(cur.resolve("pom.xml")) || Files.exists(cur.resolve(".git"))) {
+                return cur;
+            }
+            cur = cur.getParent();
+        }
+        return start.toAbsolutePath().normalize();
     }
 
     private void loadConfig() {
@@ -279,10 +314,11 @@ public class MinecraftLauncher extends Application {
     // ==================== 标题栏 / 导航栏 ====================
 
     private HBox buildTitleBar(Stage stage) {
-        HBox titleBar = new HBox(10);
+        HBox titleBar = new HBox(8);
         titleBar.setAlignment(Pos.CENTER_LEFT);
-        titleBar.setPrefHeight(38);
-        titleBar.setPadding(new Insets(0, 0, 0, 16));
+        titleBar.setPrefHeight(34);
+        titleBar.setPadding(new Insets(0, 0, 0, 14));
+        titleBar.getStyleClass().add("pcl-titlebar");
 
         StackPane logo = new StackPane();
         logo.getStyleClass().add("logo-badge");
@@ -291,7 +327,7 @@ public class MinecraftLauncher extends Application {
         logo.getChildren().add(logoText);
 
         Label title = new Label(APP_NAME);
-        title.getStyleClass().add("win11-title");
+        title.getStyleClass().add("pcl-title");
 
         Label badge = new Label(APP_VERSION);
         badge.getStyleClass().add("badge");
@@ -346,7 +382,7 @@ public class MinecraftLauncher extends Application {
 
             rootClip.setArcWidth(0);
             rootClip.setArcHeight(0);
-            root.getStyleClass().add("win11-root-max");
+            root.getStyleClass().add("pcl-root-max");
             maximized = true;
         } else {
             stage.setX(normalX);
@@ -354,19 +390,19 @@ public class MinecraftLauncher extends Application {
             stage.setWidth(normalW);
             stage.setHeight(normalH);
 
-            rootClip.setArcWidth(16);
-            rootClip.setArcHeight(16);
-            root.getStyleClass().remove("win11-root-max");
+            rootClip.setArcWidth(10);
+            rootClip.setArcHeight(10);
+            root.getStyleClass().remove("pcl-root-max");
             maximized = false;
         }
     }
 
     private HBox buildNavBar() {
-        HBox navBar = new HBox(6);
+        HBox navBar = new HBox(2);
         navBar.setAlignment(Pos.CENTER_LEFT);
-        navBar.setPrefHeight(48);
+        navBar.setPrefHeight(42);
         navBar.setPadding(new Insets(0, 18, 0, 18));
-        navBar.getStyleClass().add("nav-bar");
+        navBar.getStyleClass().add("pcl-nav-bar");
         navBarRef = navBar;
 
         Button launchTab = navButton("启动", ICON_PLAY);
@@ -385,9 +421,9 @@ public class MinecraftLauncher extends Application {
 
     private Button navButton(String text, String iconPath) {
         Button btn = new Button(text);
-        btn.setGraphic(icon(iconPath, 16, "#444444"));
-        btn.setGraphicTextGap(8);
-        btn.getStyleClass().add("nav-btn");
+        btn.setGraphic(icon(iconPath, 15, "#333333"));
+        btn.setGraphicTextGap(7);
+        btn.getStyleClass().add("pcl-nav-btn");
         btn.setFocusTraversable(false);
         return btn;
     }
@@ -400,10 +436,10 @@ public class MinecraftLauncher extends Application {
         contentPane.getChildren().setAll(view);
         if (activeBtn.getParent() instanceof HBox navBar) {
             for (Node n : navBar.getChildren()) {
-                n.getStyleClass().remove("nav-btn-active");
+                n.getStyleClass().remove("pcl-nav-btn-active");
             }
         }
-        activeBtn.getStyleClass().add("nav-btn-active");
+        activeBtn.getStyleClass().add("pcl-nav-btn-active");
     }
 
     private void switchToTab(int index) {
@@ -416,21 +452,21 @@ public class MinecraftLauncher extends Application {
     // ==================== 启动页 ====================
 
     private Node createLaunchView() {
-        HBox layout = new HBox(18);
-        layout.setPadding(new Insets(18, 22, 18, 22));
+        HBox layout = new HBox(14);
+        layout.setPadding(new Insets(14, 18, 14, 18));
 
-        VBox left = new VBox(14);
+        VBox left = new VBox(10);
         left.setPrefWidth(400);
         left.setMinWidth(380);
 
         StackPane hero = new StackPane();
-        hero.setPrefHeight(180);
-        hero.setMinHeight(180);
+        hero.setPrefHeight(170);
+        hero.setMinHeight(170);
         hero.getStyleClass().add("hero-banner");
 
-        Region block1 = decoBlock(74, 74, -22, -18, Pos.TOP_RIGHT, 0.10);
-        Region block2 = decoBlock(52, 52, 20, 20, Pos.BOTTOM_RIGHT, 0.08);
-        Region block3 = decoBlock(40, 40, 10, -8, Pos.BOTTOM_LEFT, 0.07);
+        Region block1 = decoBlock(72, 72, -20, -16, Pos.TOP_RIGHT, 0.10);
+        Region block2 = decoBlock(50, 50, 18, 18, Pos.BOTTOM_RIGHT, 0.08);
+        Region block3 = decoBlock(38, 38, 8, -8, Pos.BOTTOM_LEFT, 0.07);
         hero.getChildren().addAll(block1, block2, block3);
 
         Path bgPath = launcherDir.resolve("background.png");
@@ -439,20 +475,20 @@ public class MinecraftLauncher extends Application {
                 ImageView bg = new ImageView(new Image(bgPath.toUri().toString()));
                 bg.setPreserveRatio(false);
                 bg.setFitWidth(400);
-                bg.setFitHeight(180);
+                bg.setFitHeight(170);
                 bg.setOpacity(0.55);
-                Rectangle heroClip = new Rectangle(400, 180);
-                heroClip.setArcWidth(20);
-                heroClip.setArcHeight(20);
+                Rectangle heroClip = new Rectangle(400, 170);
+                heroClip.setArcWidth(12);
+                heroClip.setArcHeight(12);
                 bg.setClip(heroClip);
                 hero.getChildren().add(0, bg);
             } catch (Exception ignored) {
             }
         }
 
-        VBox heroText = new VBox(6);
+        VBox heroText = new VBox(4);
         heroText.setAlignment(Pos.BOTTOM_LEFT);
-        heroText.setPadding(new Insets(18));
+        heroText.setPadding(new Insets(16));
 
         Label heroSub = new Label("CWL · JAVA EDITION");
         heroSub.getStyleClass().add("hero-sub");
@@ -471,7 +507,7 @@ public class MinecraftLauncher extends Application {
         hero.getChildren().add(heroText);
 
         VBox accountCard = card();
-        HBox accountRow = new HBox(12);
+        HBox accountRow = new HBox(10);
         accountRow.setAlignment(Pos.CENTER_LEFT);
 
         StackPane avatar = new StackPane();
@@ -481,7 +517,7 @@ public class MinecraftLauncher extends Application {
         avatarLetter.getStyleClass().add("avatar-letter");
         avatar.getChildren().add(avatarLetter);
 
-        VBox accountInfo = new VBox(3);
+        VBox accountInfo = new VBox(2);
         Label accTitle = new Label("当前账号");
         accTitle.getStyleClass().add("card-label");
         accountLabel = new Label(safeName + "（离线）");
@@ -504,7 +540,7 @@ public class MinecraftLauncher extends Application {
         versionBox = new ComboBox<>();
         versionBox.getItems().addAll("1.21.4", "1.20.1");
         versionBox.getSelectionModel().selectFirst();
-        versionBox.getStyleClass().add("win11-combo");
+        versionBox.getStyleClass().add("pcl-combo");
         versionBox.setMaxWidth(Double.MAX_VALUE);
         versionBox.setOnAction(e -> {
             String v = versionBox.getValue();
@@ -515,21 +551,21 @@ public class MinecraftLauncher extends Application {
         HBox.setHgrow(versionBox, Priority.ALWAYS);
 
         Button refreshBtn = new Button();
-        refreshBtn.setGraphic(icon(ICON_REFRESH, 16, "#444444"));
+        refreshBtn.setGraphic(icon(ICON_REFRESH, 15, "#333333"));
         refreshBtn.getStyleClass().add("icon-button");
         refreshBtn.setOnAction(e -> refreshVersionList());
 
-        HBox versionRow = new HBox(8, versionBox, refreshBtn);
+        HBox versionRow = new HBox(6, versionBox, refreshBtn);
         versionRow.setAlignment(Pos.CENTER);
 
         versionCard.getChildren().addAll(versionLabel, versionRow);
 
         Button launchBtn = new Button("启动游戏");
-        launchBtn.setGraphic(icon(ICON_PLAY, 18, "#FFFFFF"));
+        launchBtn.setGraphic(icon(ICON_PLAY, 20, "#FFFFFF"));
         launchBtn.setGraphicTextGap(10);
-        launchBtn.getStyleClass().add("win11-primary-large");
+        launchBtn.getStyleClass().add("pcl-launch-btn");
         launchBtn.setMaxWidth(Double.MAX_VALUE);
-        launchBtn.setPrefHeight(52);
+        launchBtn.setPrefHeight(64);
         launchBtn.setOnAction(e -> {
             String v = versionBox.getValue();
             if (v == null || v.isBlank()) {
@@ -541,7 +577,7 @@ public class MinecraftLauncher extends Application {
 
         left.getChildren().addAll(hero, accountCard, versionCard, launchBtn);
 
-        VBox right = new VBox(14);
+        VBox right = new VBox(10);
         HBox.setHgrow(right, Priority.ALWAYS);
 
         VBox overviewCard = card();
@@ -568,7 +604,7 @@ public class MinecraftLauncher extends Application {
         mpDesc.getStyleClass().add("mod-desc");
         mpDesc.setWrapText(true);
 
-        HBox mpBadges = new HBox(8);
+        HBox mpBadges = new HBox(6);
         Label b1 = new Label("Terracotta");
         b1.getStyleClass().add("badge");
         Label b2 = new Label("房主 / 好友");
@@ -578,9 +614,9 @@ public class MinecraftLauncher extends Application {
         mpBadges.getChildren().addAll(b1, b2, b3);
 
         Button goMpBtn = new Button("前往联机页面");
-        goMpBtn.setGraphic(icon(ICON_GLOBE, 15, "#0067C0"));
-        goMpBtn.setGraphicTextGap(8);
-        goMpBtn.getStyleClass().add("win11-secondary");
+        goMpBtn.setGraphic(icon(ICON_GLOBE, 14, "#1370D6"));
+        goMpBtn.setGraphicTextGap(7);
+        goMpBtn.getStyleClass().add("pcl-secondary");
         goMpBtn.setMaxWidth(Double.MAX_VALUE);
         goMpBtn.setOnAction(e -> switchToTab(2));
 
@@ -599,9 +635,9 @@ public class MinecraftLauncher extends Application {
         logDesc.setWrapText(true);
 
         Button openLogBtn = new Button("打开日志目录");
-        openLogBtn.setGraphic(icon(ICON_TERMINAL, 15, "#444444"));
-        openLogBtn.setGraphicTextGap(8);
-        openLogBtn.getStyleClass().add("win11-secondary");
+        openLogBtn.setGraphic(icon(ICON_TERMINAL, 14, "#333333"));
+        openLogBtn.setGraphicTextGap(7);
+        openLogBtn.getStyleClass().add("pcl-secondary");
         openLogBtn.setMaxWidth(Double.MAX_VALUE);
         openLogBtn.setOnAction(e -> openLogFolder());
 
@@ -633,7 +669,7 @@ public class MinecraftLauncher extends Application {
         r.setPrefSize(w, h);
         r.setMinSize(w, h);
         r.setMaxSize(w, h);
-        r.setStyle("-fx-background-color: rgba(255,255,255," + opacity + "); -fx-background-radius: 8;");
+        r.setStyle("-fx-background-color: rgba(255,255,255," + opacity + "); -fx-background-radius: 6;");
         r.setTranslateX(tx);
         r.setTranslateY(ty);
         StackPane.setAlignment(r, pos);
@@ -655,10 +691,10 @@ public class MinecraftLauncher extends Application {
     // ==================== 下载页 ====================
 
     private Node createDownloadView() {
-        HBox layout = new HBox(18);
-        layout.setPadding(new Insets(18, 22, 18, 22));
+        HBox layout = new HBox(14);
+        layout.setPadding(new Insets(14, 18, 14, 18));
 
-        VBox left = new VBox(14);
+        VBox left = new VBox(10);
         left.setPrefWidth(430);
 
         VBox card = card();
@@ -672,19 +708,20 @@ public class MinecraftLauncher extends Application {
         downloadVersionBox = new ComboBox<>();
         downloadVersionBox.getItems().addAll("1.21.4", "1.20.1");
         downloadVersionBox.getSelectionModel().selectFirst();
-        downloadVersionBox.getStyleClass().add("win11-combo");
+        downloadVersionBox.getStyleClass().add("pcl-combo");
         downloadVersionBox.setMaxWidth(Double.MAX_VALUE);
 
         downloadProgress = new ProgressBar(0);
-        downloadProgress.getStyleClass().add("progress-bar-win11");
+        downloadProgress.getStyleClass().add("progress-bar-pcl");
         downloadProgress.setMaxWidth(Double.MAX_VALUE);
         downloadProgress.setVisible(false);
 
-        HBox buttons = new HBox(10);
+        HBox buttons = new HBox(8);
+
         Button dlBtn = new Button("下载原版核心");
-        dlBtn.setGraphic(icon(ICON_DOWNLOAD, 15, "#FFFFFF"));
-        dlBtn.setGraphicTextGap(8);
-        dlBtn.getStyleClass().add("win11-primary");
+        dlBtn.setGraphic(icon(ICON_DOWNLOAD, 14, "#FFFFFF"));
+        dlBtn.setGraphicTextGap(7);
+        dlBtn.getStyleClass().add("pcl-primary");
         dlBtn.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(dlBtn, Priority.ALWAYS);
         dlBtn.setOnAction(e -> {
@@ -693,9 +730,9 @@ public class MinecraftLauncher extends Application {
         });
 
         Button fabricBtn = new Button("安装 Fabric");
-        fabricBtn.setGraphic(icon(ICON_SETTINGS, 15, "#1A1A1A"));
-        fabricBtn.setGraphicTextGap(8);
-        fabricBtn.getStyleClass().add("win11-secondary");
+        fabricBtn.setGraphic(icon(ICON_SETTINGS, 14, "#1A1A1A"));
+        fabricBtn.setGraphicTextGap(7);
+        fabricBtn.getStyleClass().add("pcl-secondary");
         fabricBtn.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(fabricBtn, Priority.ALWAYS);
         fabricBtn.setOnAction(e -> {
@@ -703,12 +740,20 @@ public class MinecraftLauncher extends Application {
             if (v != null) downloadFabric(v);
         });
 
-        buttons.getChildren().addAll(dlBtn, fabricBtn);
+        Button modBtn = new Button("模组下载");
+        modBtn.setGraphic(icon(ICON_DOWNLOAD, 14, "#1370D6"));
+        modBtn.setGraphicTextGap(7);
+        modBtn.getStyleClass().add("pcl-secondary");
+        modBtn.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(modBtn, Priority.ALWAYS);
+        modBtn.setOnAction(e -> openModWindow());
+
+        buttons.getChildren().addAll(dlBtn, fabricBtn, modBtn);
         card.getChildren().addAll(title, desc, downloadVersionBox, downloadProgress, buttons);
 
         left.getChildren().add(card);
 
-        VBox right = new VBox(14);
+        VBox right = new VBox(10);
         HBox.setHgrow(right, Priority.ALWAYS);
 
         VBox tips = card();
@@ -732,10 +777,9 @@ public class MinecraftLauncher extends Application {
     // ==================== 联机页（陶瓦） ====================
 
     private Node createMultiplayerView() {
-        HBox layout = new HBox(16);
-        layout.setPadding(new Insets(18, 22, 18, 22));
+        HBox layout = new HBox(14);
+        layout.setPadding(new Insets(14, 18, 14, 18));
 
-        // 左卡片：控制与状态
         VBox leftCard = card();
         leftCard.setPrefWidth(460);
         HBox.setHgrow(leftCard, Priority.ALWAYS);
@@ -758,7 +802,7 @@ public class MinecraftLauncher extends Application {
         tcDesc.getStyleClass().add("mod-desc");
         tcDesc.setWrapText(true);
 
-        HBox badges = new HBox(8);
+        HBox badges = new HBox(6);
         Label b1 = new Label("本地 HTTP API");
         b1.getStyleClass().add("badge");
         Label b2 = new Label("无需公网 IP");
@@ -771,17 +815,17 @@ public class MinecraftLauncher extends Application {
         tcStatusLabel.getStyleClass().add("mod-desc");
         tcStatusLabel.setWrapText(true);
 
-        HBox btnRow = new HBox(10);
+        HBox btnRow = new HBox(8);
         tcStartBtn = new Button("启动陶瓦联机");
-        tcStartBtn.setGraphic(icon(ICON_PLAY, 15, "#FFFFFF"));
-        tcStartBtn.setGraphicTextGap(8);
-        tcStartBtn.getStyleClass().add("win11-primary");
+        tcStartBtn.setGraphic(icon(ICON_PLAY, 14, "#FFFFFF"));
+        tcStartBtn.setGraphicTextGap(7);
+        tcStartBtn.getStyleClass().add("pcl-primary");
         tcStartBtn.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(tcStartBtn, Priority.ALWAYS);
         tcStartBtn.setOnAction(e -> startTerracotta());
 
         tcStopBtn = new Button("停止");
-        tcStopBtn.getStyleClass().add("win11-secondary");
+        tcStopBtn.getStyleClass().add("pcl-secondary");
         tcStopBtn.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(tcStopBtn, Priority.ALWAYS);
         tcStopBtn.setDisable(true);
@@ -789,32 +833,31 @@ public class MinecraftLauncher extends Application {
 
         btnRow.getChildren().addAll(tcStartBtn, tcStopBtn);
 
-        HBox linkRow = new HBox(10);
+        HBox linkRow = new HBox(8);
         Button pickBtn = new Button("选择 terracotta.exe");
-        pickBtn.setGraphic(icon(ICON_FOLDER, 15, "#444444"));
-        pickBtn.setGraphicTextGap(8);
-        pickBtn.getStyleClass().add("win11-secondary");
+        pickBtn.setGraphic(icon(ICON_FOLDER, 14, "#333333"));
+        pickBtn.setGraphicTextGap(7);
+        pickBtn.getStyleClass().add("pcl-secondary");
         pickBtn.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(pickBtn, Priority.ALWAYS);
         pickBtn.setOnAction(e -> pickTerracottaExe());
 
         Button releaseBtn = new Button("打开发布页");
-        releaseBtn.setGraphic(icon(ICON_GLOBE, 15, "#0067C0"));
-        releaseBtn.setGraphicTextGap(8);
-        releaseBtn.getStyleClass().add("win11-secondary");
+        releaseBtn.setGraphic(icon(ICON_GLOBE, 14, "#1370D6"));
+        releaseBtn.setGraphicTextGap(7);
+        releaseBtn.getStyleClass().add("pcl-secondary");
         releaseBtn.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(releaseBtn, Priority.ALWAYS);
         releaseBtn.setOnAction(e -> getHostServices().showDocument(TERRACOTTA_RELEASES_URL));
 
         Button docBtn = new Button("文档");
-        docBtn.getStyleClass().add("win11-secondary");
+        docBtn.getStyleClass().add("pcl-secondary");
         docBtn.setOnAction(e -> getHostServices().showDocument(TERRACOTTA_DOC_URL));
 
         linkRow.getChildren().addAll(pickBtn, releaseBtn, docBtn);
 
         leftCard.getChildren().addAll(head, tcAuthor, tcDesc, badges, tcStatusLabel, btnRow, linkRow);
 
-        // 右卡片：房间码与直连地址
         VBox rightCard = card();
         HBox.setHgrow(rightCard, Priority.ALWAYS);
 
@@ -825,10 +868,10 @@ public class MinecraftLauncher extends Application {
         roomHint.getStyleClass().add("card-label");
 
         tcRoomLabel = new Label("—");
-        tcRoomLabel.setStyle("-fx-font-size: 24px; -fx-font-weight: 800; -fx-text-fill: #0067C0;");
+        tcRoomLabel.setStyle("-fx-font-size: 24px; -fx-font-weight: 800; -fx-text-fill: #1370D6;");
 
         Button copyRoomBtn = new Button("复制房间码");
-        copyRoomBtn.getStyleClass().add("win11-secondary");
+        copyRoomBtn.getStyleClass().add("pcl-secondary");
         copyRoomBtn.setMaxWidth(Double.MAX_VALUE);
         copyRoomBtn.setOnAction(e -> copyText(tcRoomLabel.getText(), "房间码"));
 
@@ -836,11 +879,11 @@ public class MinecraftLauncher extends Application {
         urlHint.getStyleClass().add("card-label");
 
         tcUrlLabel = new Label("—");
-        tcUrlLabel.setStyle("-fx-font-size: 18px; -fx-font-weight: 700; -fx-text-fill: #137333;");
+        tcUrlLabel.setStyle("-fx-font-size: 18px; -fx-font-weight: 700; -fx-text-fill: #1E8E3E;");
         tcUrlLabel.setWrapText(true);
 
         Button copyUrlBtn = new Button("复制直连地址");
-        copyUrlBtn.getStyleClass().add("win11-secondary");
+        copyUrlBtn.getStyleClass().add("pcl-secondary");
         copyUrlBtn.setMaxWidth(Double.MAX_VALUE);
         copyUrlBtn.setOnAction(e -> copyText(tcUrlLabel.getText(), "直连地址"));
 
@@ -863,13 +906,13 @@ public class MinecraftLauncher extends Application {
 
         layout.getChildren().addAll(leftCard, rightCard);
 
-        VBox wrapper = new VBox(12);
+        VBox wrapper = new VBox(10);
         wrapper.setPadding(new Insets(0));
         wrapper.getChildren().add(layout);
 
         Label footer = new Label("联机功能由 Terracotta（陶瓦联机）提供，作者 burningtnt，遵循 AGPL-3.0 许可。");
-        footer.getStyleClass().add("win11-status");
-        footer.setPadding(new Insets(0, 22, 14, 22));
+        footer.getStyleClass().add("pcl-status");
+        footer.setPadding(new Insets(0, 18, 12, 18));
 
         wrapper.getChildren().add(footer);
         return wrapper;
@@ -899,36 +942,34 @@ public class MinecraftLauncher extends Application {
     }
 
     private Path resolveTerracottaExe() {
-    String exeName = System.getProperty("os.name").toLowerCase().contains("win")
-            ? "terracotta.exe" : "terracotta";
+        String exeName = System.getProperty("os.name").toLowerCase().contains("win")
+                ? "terracotta.exe" : "terracotta";
 
-    if (terracottaPath != null && !terracottaPath.isBlank()) {
-        Path p = Path.of(terracottaPath);
-        if (Files.isRegularFile(p)) return p;
-    }
-
-    List<Path> bases = new ArrayList<>();
-    bases.add(launcherDir);
-    if (launcherDir.getFileName() != null
-            && launcherDir.getFileName().toString().equalsIgnoreCase("target")) {
-        bases.add(launcherDir.getParent()); // Maven 运行时回退到项目根目录
-    }
-    bases.add(Path.of(System.getProperty("user.dir")));
-
-    for (Path base : bases) {
-        if (base == null) continue;
-        Path[] candidates = {
-                base.resolve("terracotta").resolve(exeName),
-                base.resolve(exeName),
-                base.resolve("Terracotta").resolve(exeName),
-                base.resolve("Terracotta").resolve("terracotta.exe")
-        };
-        for (Path p : candidates) {
+        if (terracottaPath != null && !terracottaPath.isBlank()) {
+            Path p = Path.of(terracottaPath);
             if (Files.isRegularFile(p)) return p;
         }
+
+        List<Path> bases = new ArrayList<>();
+        bases.add(launcherDir);
+        if (launcherDir.getParent() != null) bases.add(launcherDir.getParent());
+        bases.add(Path.of(System.getProperty("user.dir")));
+
+        for (Path base : bases) {
+            if (base == null) continue;
+            Path[] candidates = {
+                    base.resolve("terracotta").resolve(exeName),
+                    base.resolve("Terracotta").resolve("terracotta.exe"),
+                    base.resolve("Terracotta").resolve(exeName),
+                    base.resolve(exeName),
+                    base.resolve("terracotta.exe")
+            };
+            for (Path p : candidates) {
+                if (Files.isRegularFile(p)) return p;
+            }
+        }
+        return null;
     }
-    return null;
-}
 
     private void startTerracotta() {
         Path exe = resolveTerracottaExe();
@@ -969,7 +1010,8 @@ public class MinecraftLauncher extends Application {
                         "--hmcl",
                         portFile.toAbsolutePath().toString()
                 );
-                pb.directory(launcherDir.toFile());
+                File workDir = exe.toAbsolutePath().getParent().toFile();
+                pb.directory(workDir != null ? workDir : launcherDir.toFile());
                 pb.redirectErrorStream(true);
                 pb.redirectOutput(ProcessBuilder.Redirect.to(tcLog.toFile()));
 
@@ -1136,10 +1178,10 @@ public class MinecraftLauncher extends Application {
     // ==================== 设置页 ====================
 
     private Node createSettingsView() {
-        HBox layout = new HBox(18);
-        layout.setPadding(new Insets(18, 22, 18, 22));
+        HBox layout = new HBox(14);
+        layout.setPadding(new Insets(14, 18, 14, 18));
 
-        VBox left = new VBox(14);
+        VBox left = new VBox(10);
         left.setPrefWidth(470);
 
         VBox formCard = card();
@@ -1147,22 +1189,22 @@ public class MinecraftLauncher extends Application {
         title.getStyleClass().add("mod-title");
 
         usernameField = new TextField(username);
-        usernameField.getStyleClass().add("text-field-win11");
+        usernameField.getStyleClass().add("text-field-pcl");
         usernameField.setPromptText("离线玩家名");
 
         maxMemField = new TextField(maxMem);
-        maxMemField.getStyleClass().add("text-field-win11");
+        maxMemField.getStyleClass().add("text-field-pcl");
         maxMemField.setPromptText("例如 2G / 4G");
 
         javaPathField = new TextField(customJavaPath);
-        javaPathField.getStyleClass().add("text-field-win11");
+        javaPathField.getStyleClass().add("text-field-pcl");
         javaPathField.setPromptText("留空则自动探测本机 JDK");
 
         gameDirField = new TextField(activeGameDir.toAbsolutePath().toString());
-        gameDirField.getStyleClass().add("text-field-win11");
+        gameDirField.getStyleClass().add("text-field-pcl");
 
         Button browseBtn = new Button();
-        browseBtn.setGraphic(icon(ICON_FOLDER, 15, "#444444"));
+        browseBtn.setGraphic(icon(ICON_FOLDER, 14, "#333333"));
         browseBtn.getStyleClass().add("icon-button");
         browseBtn.setOnAction(e -> {
             DirectoryChooser chooser = new DirectoryChooser();
@@ -1172,20 +1214,20 @@ public class MinecraftLauncher extends Application {
         });
 
         Button defaultDirBtn = new Button("默认");
-        defaultDirBtn.getStyleClass().add("win11-secondary");
+        defaultDirBtn.getStyleClass().add("pcl-secondary");
         defaultDirBtn.setOnAction(e -> gameDirField.setText(
                 Path.of(System.getProperty("user.home"), ".minecraft").toString()));
 
-        HBox gameDirRow = new HBox(8, gameDirField, browseBtn, defaultDirBtn);
+        HBox gameDirRow = new HBox(6, gameDirField, browseBtn, defaultDirBtn);
         gameDirRow.setAlignment(Pos.CENTER);
         HBox.setHgrow(gameDirField, Priority.ALWAYS);
 
         snapshotCheck = new CheckBox("显示快照版本（Snapshot）");
-        snapshotCheck.getStyleClass().add("check-box-win11");
+        snapshotCheck.getStyleClass().add("check-box-pcl");
         snapshotCheck.setSelected(showSnapshots);
 
         Button saveBtn = new Button("保存设置");
-        saveBtn.getStyleClass().add("win11-primary");
+        saveBtn.getStyleClass().add("pcl-primary");
         saveBtn.setMaxWidth(Double.MAX_VALUE);
         saveBtn.setOnAction(e -> {
             username = usernameField.getText().trim();
@@ -1226,7 +1268,7 @@ public class MinecraftLauncher extends Application {
 
         left.getChildren().add(formCard);
 
-        VBox right = new VBox(14);
+        VBox right = new VBox(10);
         HBox.setHgrow(right, Priority.ALWAYS);
 
         VBox envCard = card();
@@ -1238,7 +1280,8 @@ public class MinecraftLauncher extends Application {
                 "java.home: " + System.getProperty("java.home") + "\n" +
                 "启动器目录: " + launcherDir + "\n\n" +
                 "免责提醒：本启动器推荐使用 Java 21 及以上版本运行。\n" +
-                "陶瓦联机由 Terracotta（作者 burningtnt）提供，遵循 AGPL-3.0。"
+                "联机由 Terracotta（作者 burningtnt）提供，遵循 AGPL-3.0。\n" +
+                "模组搜索与下载使用 Modrinth 公开 API。"
         );
         envInfo.getStyleClass().add("mod-desc");
         envInfo.setWrapText(true);
@@ -1253,7 +1296,7 @@ public class MinecraftLauncher extends Application {
         Label label = new Label(labelText);
         label.getStyleClass().add("form-label");
         label.setMinWidth(130);
-        HBox row = new HBox(10, label, input);
+        HBox row = new HBox(8, label, input);
         row.setAlignment(Pos.CENTER_LEFT);
         HBox.setHgrow(input, Priority.ALWAYS);
         return row;
@@ -1404,6 +1447,338 @@ public class MinecraftLauncher extends Application {
         }).start();
     }
 
+    // ==================== 模组搜索/下载弹窗 ====================
+
+    private String currentMcVersionForModrinth() {
+        String raw = versionBox == null ? "" : versionBox.getValue();
+        if (raw == null) return "";
+        raw = raw.trim();
+
+        if (raw.startsWith("fabric-loader-") || raw.startsWith("quilt-loader-")) {
+            int lastDash = raw.lastIndexOf('-');
+            if (lastDash > 0 && lastDash < raw.length() - 1) {
+                String candidate = raw.substring(lastDash + 1);
+                if (candidate.matches("\\d+\\.\\d+(?:\\.\\d+)?")) return candidate;
+            }
+        }
+
+        Matcher m = Pattern.compile("(\\d+\\.\\d+(?:\\.\\d+)?)").matcher(raw);
+        if (m.find()) return m.group(1);
+        return raw;
+    }
+
+    private static String jsonStr(JsonObject obj, String key, String fallback) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) return fallback;
+        try {
+            String v = obj.get(key).getAsString();
+            return v == null || v.isBlank() ? fallback : v;
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private void openModWindow() {
+        Stage stage = new Stage(StageStyle.TRANSPARENT);
+
+        StackPane rootBox = new StackPane();
+        rootBox.getStyleClass().add("pcl-root");
+
+        Rectangle clip = new Rectangle();
+        clip.setArcWidth(10);
+        clip.setArcHeight(10);
+        clip.widthProperty().bind(rootBox.widthProperty());
+        clip.heightProperty().bind(rootBox.heightProperty());
+        rootBox.setClip(clip);
+
+        HBox titleBar = new HBox(8);
+        titleBar.setAlignment(Pos.CENTER_LEFT);
+        titleBar.setPrefHeight(34);
+        titleBar.setPadding(new Insets(0, 0, 0, 14));
+        titleBar.getStyleClass().add("pcl-titlebar");
+
+        StackPane logo = new StackPane();
+        logo.getStyleClass().add("logo-badge");
+        Label logoText = new Label("M");
+        logoText.getStyleClass().add("logo-text");
+        logo.getChildren().add(logoText);
+
+        Label title = new Label("模组下载 · Modrinth");
+        title.getStyleClass().add("pcl-title");
+
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+
+        Button closeBtn = windowButton("✕", true);
+        closeBtn.setOnAction(e -> stage.close());
+
+        titleBar.getChildren().addAll(logo, title, spacer, closeBtn);
+
+        double[] dragOffset = new double[2];
+        titleBar.setOnMousePressed(e -> {
+            dragOffset[0] = e.getScreenX() - stage.getX();
+            dragOffset[1] = e.getScreenY() - stage.getY();
+        });
+        titleBar.setOnMouseDragged(e -> {
+            stage.setX(e.getScreenX() - dragOffset[0]);
+            stage.setY(e.getScreenY() - dragOffset[1]);
+        });
+
+        VBox content = new VBox(10);
+        content.setPadding(new Insets(12, 16, 8, 16));
+        VBox.setVgrow(content, Priority.ALWAYS);
+
+        VBox searchCard = card();
+        searchCard.setSpacing(8);
+
+        HBox searchRow = new HBox(8);
+        searchRow.setAlignment(Pos.CENTER_LEFT);
+
+        TextField queryField = new TextField();
+        queryField.setPromptText("输入模组名称或关键词，例如 Sodium / Lithium");
+        queryField.getStyleClass().add("text-field-pcl");
+        HBox.setHgrow(queryField, Priority.ALWAYS);
+
+        ComboBox<String> loaderBox = new ComboBox<>();
+        loaderBox.getItems().addAll("fabric", "forge", "neoforge");
+        loaderBox.getSelectionModel().selectFirst();
+        loaderBox.getStyleClass().add("pcl-combo");
+        loaderBox.setPrefWidth(110);
+
+        Button searchBtn = new Button("搜索");
+        searchBtn.setGraphic(icon(ICON_GLOBE, 14, "#FFFFFF"));
+        searchBtn.setGraphicTextGap(6);
+        searchBtn.getStyleClass().add("pcl-primary");
+        searchBtn.setPrefWidth(88);
+
+        searchRow.getChildren().addAll(queryField, loaderBox, searchBtn);
+
+        String initMc = currentMcVersionForModrinth();
+        if (initMc.isBlank()) initMc = "未选择";
+        Label targetLabel = new Label("目标版本：" + initMc + " · 双击条目或点“安装”下载到 mods/");
+        targetLabel.getStyleClass().add("mod-desc");
+        targetLabel.setWrapText(true);
+
+        searchCard.getChildren().addAll(searchRow, targetLabel);
+
+        ListView<JsonObject> resultList = new ListView<>();
+        resultList.getStyleClass().add("mod-list-view");
+        Label placeholder = new Label("输入关键词后点击搜索");
+        placeholder.getStyleClass().add("mod-desc");
+        resultList.setPlaceholder(placeholder);
+        VBox.setVgrow(resultList, Priority.ALWAYS);
+
+        HBox bottomBar = new HBox(10);
+        bottomBar.setAlignment(Pos.CENTER_LEFT);
+        bottomBar.setPadding(new Insets(0, 16, 12, 16));
+
+        ProgressBar progressBar = new ProgressBar(0);
+        progressBar.getStyleClass().add("progress-bar-pcl");
+        progressBar.setPrefWidth(120);
+        progressBar.setVisible(false);
+
+        Label status = new Label("就绪");
+        status.getStyleClass().add("pcl-status");
+        status.setWrapText(true);
+        HBox.setHgrow(status, Priority.ALWAYS);
+
+        Button openModsBtn = new Button("打开 mods 目录");
+        openModsBtn.setGraphic(icon(ICON_FOLDER, 14, "#333333"));
+        openModsBtn.setGraphicTextGap(6);
+        openModsBtn.getStyleClass().add("pcl-secondary");
+        openModsBtn.setOnAction(e -> {
+            try {
+                Path modsDir = activeGameDir.resolve("mods");
+                Files.createDirectories(modsDir);
+                getHostServices().showDocument(modsDir.toUri().toString());
+            } catch (Exception ex) {
+                status.setText("打开目录失败: " + ex.getMessage());
+            }
+        });
+
+        bottomBar.getChildren().addAll(progressBar, status, openModsBtn);
+
+        resultList.setCellFactory(lv -> new ListCell<>() {
+            private final Label nameLabel = new Label();
+            private final Label authorLabel = new Label();
+            private final Label descLabel = new Label();
+            private final Button installBtn = new Button("安装");
+
+            {
+                nameLabel.getStyleClass().add("mod-title");
+                authorLabel.getStyleClass().add("mod-author");
+                descLabel.getStyleClass().add("mod-desc");
+                descLabel.setWrapText(true);
+                descLabel.setMaxHeight(40);
+
+                installBtn.getStyleClass().add("pcl-primary");
+                installBtn.setPrefWidth(74);
+                installBtn.setOnAction(e -> {
+                    JsonObject item = getItem();
+                    if (item != null) {
+                        installModFromJson(item, loaderBox.getValue(), status, progressBar, installBtn);
+                    }
+                });
+            }
+
+            @Override
+            protected void updateItem(JsonObject item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) {
+                    setText(null);
+                    setGraphic(null);
+                    return;
+                }
+
+                nameLabel.setText(jsonStr(item, "title", "未命名模组"));
+                authorLabel.setText("作者：" + jsonStr(item, "author", "未知"));
+                String desc = jsonStr(item, "description", "暂无简介");
+                descLabel.setText(desc);
+
+                VBox info = new VBox(3, nameLabel, authorLabel, descLabel);
+                HBox.setHgrow(info, Priority.ALWAYS);
+
+                installBtn.setDisable(false);
+
+                HBox cellCard = new HBox(12, info, installBtn);
+                cellCard.setAlignment(Pos.CENTER_LEFT);
+                cellCard.getStyleClass().add("mod-list-cell-card");
+                cellCard.setPadding(new Insets(10, 12, 10, 12));
+
+                setText(null);
+                setGraphic(cellCard);
+            }
+        });
+
+        Runnable doSearch = () -> {
+            String query = queryField.getText().trim();
+            if (query.isEmpty()) {
+                status.setText("请输入模组关键词");
+                return;
+            }
+            String mcVersion = currentMcVersionForModrinth();
+            if (mcVersion == null || mcVersion.isBlank()) {
+                status.setText("请先在主界面选择游戏版本");
+                return;
+            }
+            String loader = loaderBox.getValue();
+            targetLabel.setText("目标版本：" + mcVersion + " · 加载器：" + loader + " · 双击或点“安装”");
+
+            searchBtn.setDisable(true);
+            status.setText("正在搜索 Modrinth...");
+            progressBar.setVisible(true);
+            progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
+
+            new Thread(() -> {
+                try {
+                    Downloader downloader = new Downloader(activeGameDir);
+                    List<JsonObject> mods = downloader.searchMods(query, mcVersion, loader);
+                    Platform.runLater(() -> {
+                        resultList.getItems().setAll(mods);
+                        status.setText("找到 " + mods.size() + " 个结果");
+                        progressBar.setVisible(false);
+                        searchBtn.setDisable(false);
+                    });
+                } catch (Exception ex) {
+                    Platform.runLater(() -> {
+                        status.setText("搜索失败: " + ex.getMessage());
+                        progressBar.setVisible(false);
+                        searchBtn.setDisable(false);
+                    });
+                }
+            }).start();
+        };
+
+        searchBtn.setOnAction(e -> doSearch.run());
+        queryField.setOnAction(e -> doSearch.run());
+
+        resultList.setOnMouseClicked(e -> {
+            if (e.getClickCount() == 2) {
+                JsonObject item = resultList.getSelectionModel().getSelectedItem();
+                if (item != null) {
+                    installModFromJson(item, loaderBox.getValue(), status, progressBar, null);
+                }
+            }
+        });
+
+        content.getChildren().addAll(searchCard, resultList);
+
+        BorderPane layout = new BorderPane();
+        layout.setTop(titleBar);
+        layout.setCenter(content);
+        layout.setBottom(bottomBar);
+
+        rootBox.getChildren().add(layout);
+
+        Scene scene = new Scene(rootBox, 660, 540);
+        scene.setFill(Color.TRANSPARENT);
+        scene.getStylesheets().add(getPclCss());
+        stage.setScene(scene);
+        stage.show();
+    }
+
+    private void installModFromJson(JsonObject mod, String loader,
+                                    Label status, ProgressBar bar, Button btn) {
+        String mcVersion = currentMcVersionForModrinth();
+        if (mcVersion == null || mcVersion.isBlank()) {
+            status.setText("请先在主界面选择版本");
+            return;
+        }
+
+        String projectId = jsonStr(mod, "project_id", jsonStr(mod, "id", ""));
+        if (projectId.isBlank()) {
+            status.setText("无法获取项目 ID");
+            return;
+        }
+
+        if (btn != null) btn.setDisable(true);
+        bar.setVisible(true);
+        bar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
+        status.setText("正在查询版本并安装 " + jsonStr(mod, "title", "模组") + "...");
+
+        new Thread(() -> {
+            try {
+                Downloader downloader = new Downloader(activeGameDir);
+                List<JsonObject> versions = downloader.getModVersions(projectId, mcVersion, loader);
+
+                if (versions == null || versions.isEmpty()) {
+                    Platform.runLater(() -> {
+                        status.setText("该模组没有适配 " + mcVersion + " / " + loader + " 的版本");
+                        bar.setVisible(false);
+                        if (btn != null) btn.setDisable(false);
+                    });
+                    return;
+                }
+
+                JsonObject version = versions.get(0);
+                JsonArray files = version.getAsJsonArray("files");
+                if (files == null || files.isEmpty()) {
+                    Platform.runLater(() -> {
+                        status.setText("该版本没有可下载的文件");
+                        bar.setVisible(false);
+                        if (btn != null) btn.setDisable(false);
+                    });
+                    return;
+                }
+
+                JsonObject fileObj = files.get(0).getAsJsonObject();
+                downloader.downloadModFromModrinth(fileObj, msg ->
+                        Platform.runLater(() -> status.setText(msg)));
+
+                Platform.runLater(() -> {
+                    status.setText("安装完成，已放入 mods/");
+                    bar.setVisible(false);
+                    if (btn != null) btn.setDisable(false);
+                });
+            } catch (Exception ex) {
+                Platform.runLater(() -> {
+                    status.setText("安装失败: " + ex.getMessage());
+                    bar.setVisible(false);
+                    if (btn != null) btn.setDisable(false);
+                });
+            }
+        }).start();
+    }
+
     // ==================== 启动 ====================
 
     private void launchGame(Button btn, String version) {
@@ -1492,28 +1867,18 @@ public class MinecraftLauncher extends Application {
 
     // ==================== 通用 UI 工具 ====================
 
-    private void applyAuroraWin11Theme() {
-        try {
-            Class<?> cls = Class.forName("io.github.lxwise.aurora.themes.Win11Light");
-            Object theme = cls.getDeclaredConstructor().newInstance();
-            String css = (String) cls.getMethod("getUserAgentStylesheet").invoke(theme);
-            if (css != null) Application.setUserAgentStylesheet(css);
-        } catch (Throwable ignored) {
-        }
-    }
-
     private Button windowButton(String text, boolean isClose) {
         Button btn = new Button(text);
-        btn.getStyleClass().add(isClose ? "win11-close-btn" : "win11-window-btn");
-        btn.setPrefSize(46, 38);
+        btn.getStyleClass().add(isClose ? "pcl-close-btn" : "pcl-window-btn");
+        btn.setPrefSize(44, 34);
         btn.setFocusTraversable(false);
         return btn;
     }
 
     private VBox card() {
         VBox box = new VBox(8);
-        box.getStyleClass().add("win11-card");
-        box.setPadding(new Insets(14, 16, 14, 16));
+        box.getStyleClass().add("pcl-card");
+        box.setPadding(new Insets(12, 14, 12, 14));
         return box;
     }
 
@@ -1531,192 +1896,246 @@ public class MinecraftLauncher extends Application {
         return box;
     }
 
-    // ==================== CSS（Base64 方式，避免 % 报错） ====================
+    // ==================== PCL 风格 CSS ====================
 
-    private String getWin11Css() {
+    private String getPclCss() {
         String css = """
-            .win11-root {
-                -fx-background-color: #F3F5F8;
-                -fx-background-radius: 14;
-                -fx-border-color: rgba(0,0,0,0.10);
-                -fx-border-radius: 14;
-                -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.20), 28, 0, 0, 10);
-                -fx-font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+            .pcl-root {
+                -fx-background-color: #F2F3F5;
+                -fx-background-radius: 8;
+                -fx-border-color: rgba(0,0,0,0.14);
+                -fx-border-radius: 8;
+                -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.22), 22, 0, 0, 8);
+                -fx-font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
             }
-            .win11-root-max {
+            .pcl-root-max {
                 -fx-background-radius: 0;
                 -fx-border-radius: 0;
                 -fx-effect: null;
             }
+            .pcl-titlebar { -fx-background-color: transparent; }
             .logo-badge {
-                -fx-background-color: linear-gradient(to bottom right, #0B5CAB, #3B9EFF);
-                -fx-background-radius: 8;
-                -fx-min-width: 26; -fx-min-height: 26;
-                -fx-max-width: 26; -fx-max-height: 26;
+                -fx-background-color: #1370D6;
+                -fx-background-radius: 4;
+                -fx-min-width: 24; -fx-min-height: 24;
+                -fx-max-width: 24; -fx-max-height: 24;
             }
-            .logo-text {
-                -fx-text-fill: white; -fx-font-size: 11px; -fx-font-weight: 800;
-            }
-            .win11-title { -fx-font-size: 13px; -fx-font-weight: 600; -fx-text-fill: #1A1A1A; }
-            .win11-window-btn {
+            .logo-text { -fx-text-fill: white; -fx-font-size: 11px; -fx-font-weight: 800; }
+            .pcl-title { -fx-font-size: 12px; -fx-font-weight: 700; -fx-text-fill: #1A1A1A; }
+
+            .pcl-window-btn {
                 -fx-background-color: transparent; -fx-background-radius: 0;
-                -fx-text-fill: #1A1A1A; -fx-font-size: 14px; -fx-cursor: hand;
+                -fx-text-fill: #333333; -fx-font-size: 13px; -fx-cursor: hand;
             }
-            .win11-window-btn:hover { -fx-background-color: rgba(0,0,0,0.06); }
-            .win11-close-btn {
+            .pcl-window-btn:hover { -fx-background-color: rgba(0,0,0,0.08); }
+            .pcl-close-btn {
                 -fx-background-color: transparent; -fx-background-radius: 0;
-                -fx-text-fill: #1A1A1A; -fx-font-size: 14px; -fx-cursor: hand;
+                -fx-text-fill: #333333; -fx-font-size: 13px; -fx-cursor: hand;
             }
-            .win11-close-btn:hover { -fx-background-color: #C42B1C; -fx-text-fill: white; }
-            .nav-bar {
+            .pcl-close-btn:hover { -fx-background-color: #C42B1C; -fx-text-fill: white; }
+
+            .pcl-nav-bar {
                 -fx-background-color: #FFFFFF;
-                -fx-border-color: transparent transparent #E6E8EB transparent;
+                -fx-border-color: transparent transparent #E3E5E8 transparent;
                 -fx-border-width: 0 0 1 0;
             }
-            .nav-btn {
-                -fx-background-color: transparent; -fx-background-radius: 8;
-                -fx-text-fill: #444444; -fx-font-size: 13px;
-                -fx-padding: 8 18; -fx-cursor: hand;
+            .pcl-nav-btn {
+                -fx-background-color: transparent;
+                -fx-background-radius: 0;
+                -fx-text-fill: #333333;
+                -fx-font-size: 13px;
+                -fx-padding: 8 18 10 18;
+                -fx-cursor: hand;
+                -fx-border-color: transparent transparent transparent transparent;
+                -fx-border-width: 0 0 3 0;
             }
-            .nav-btn:hover { -fx-background-color: rgba(0,0,0,0.05); }
-            .nav-btn-active {
-                -fx-background-color: #E8F1FB;
-                -fx-text-fill: #0067C0;
-                -fx-font-weight: 600;
+            .pcl-nav-btn:hover {
+                -fx-text-fill: #1370D6;
+                -fx-background-color: rgba(19,112,214,0.06);
             }
-            .win11-card {
+            .pcl-nav-btn-active {
+                -fx-text-fill: #1370D6;
+                -fx-font-weight: 700;
+                -fx-border-color: transparent transparent #1370D6 transparent;
+                -fx-border-width: 0 0 3 0;
+                -fx-background-color: transparent;
+            }
+
+            .pcl-card {
                 -fx-background-color: #FFFFFF;
-                -fx-background-radius: 12;
-                -fx-border-color: #E6E8EB;
-                -fx-border-radius: 12;
-                -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.06), 14, 0, 0, 4);
+                -fx-background-radius: 6;
+                -fx-border-color: #E3E5E8;
+                -fx-border-radius: 6;
+                -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.05), 6, 0, 0, 2);
             }
-            .card-label { -fx-font-size: 12px; -fx-text-fill: #707070; }
-            .account-name { -fx-font-size: 15px; -fx-font-weight: 700; -fx-text-fill: #1A1A1A; }
+            .card-label { -fx-font-size: 12px; -fx-text-fill: #6A6F76; }
+            .account-name { -fx-font-size: 14px; -fx-font-weight: 700; -fx-text-fill: #1A1A1A; }
             .info-value { -fx-font-size: 12px; -fx-text-fill: #333333; }
+            .mod-title { -fx-font-size: 14px; -fx-font-weight: 700; -fx-text-fill: #1A1A1A; }
+            .mod-author { -fx-font-size: 12px; -fx-text-fill: #1370D6; }
+            .mod-desc { -fx-font-size: 12px; -fx-text-fill: #55595E; -fx-line-spacing: 3; }
+            .form-label { -fx-font-size: 12px; -fx-text-fill: #55595E; }
+
             .avatar {
-                -fx-background-color: linear-gradient(to bottom right, #0B5CAB, #3B9EFF);
-                -fx-background-radius: 999;
-                -fx-min-width: 46; -fx-min-height: 46;
-                -fx-max-width: 46; -fx-max-height: 46;
+                -fx-background-color: #1370D6;
+                -fx-background-radius: 6;
+                -fx-min-width: 42; -fx-min-height: 42;
+                -fx-max-width: 42; -fx-max-height: 42;
             }
-            .avatar-letter {
-                -fx-text-fill: white; -fx-font-size: 19px; -fx-font-weight: 800;
-            }
+            .avatar-letter { -fx-text-fill: white; -fx-font-size: 18px; -fx-font-weight: 800; }
+
             .badge {
-                -fx-background-color: #E8F1FB;
-                -fx-text-fill: #0067C0;
-                -fx-background-radius: 999;
-                -fx-padding: 3 10;
+                -fx-background-color: #E6F0FA;
+                -fx-text-fill: #1370D6;
+                -fx-background-radius: 3;
+                -fx-padding: 2 8;
                 -fx-font-size: 11px;
                 -fx-font-weight: 600;
             }
             .badge-green {
                 -fx-background-color: #E6F4EA;
-                -fx-text-fill: #137333;
-                -fx-background-radius: 999;
-                -fx-padding: 3 10;
+                -fx-text-fill: #1E8E3E;
+                -fx-background-radius: 3;
+                -fx-padding: 2 8;
                 -fx-font-size: 11px;
                 -fx-font-weight: 600;
             }
             .badge-orange {
-                -fx-background-color: #FEF7E0;
+                -fx-background-color: #FEF3E0;
                 -fx-text-fill: #B06000;
-                -fx-background-radius: 999;
-                -fx-padding: 3 10;
+                -fx-background-radius: 3;
+                -fx-padding: 2 8;
                 -fx-font-size: 11px;
                 -fx-font-weight: 600;
             }
+
             .hero-banner {
-                -fx-background-color: linear-gradient(to bottom right, #0B4F9C, #1975C5 55%, #4DA3FF);
-                -fx-background-radius: 14;
-                -fx-effect: dropshadow(gaussian, rgba(11,79,156,0.28), 18, 0, 0, 6);
+                -fx-background-color: linear-gradient(to bottom right, #0A5FBF, #1370D6 55%, #3B9EFF);
+                -fx-background-radius: 8;
+                -fx-effect: dropshadow(gaussian, rgba(19,112,214,0.32), 14, 0, 0, 5);
             }
             .hero-sub {
-                -fx-text-fill: rgba(255,255,255,0.78);
+                -fx-text-fill: rgba(255,255,255,0.80);
                 -fx-font-size: 11px; -fx-font-weight: 700;
             }
             .hero-title {
                 -fx-text-fill: white;
-                -fx-font-size: 30px; -fx-font-weight: 800;
+                -fx-font-size: 28px; -fx-font-weight: 800;
             }
             .hero-badge {
-                -fx-background-color: rgba(255,255,255,0.95);
-                -fx-text-fill: #0067C0;
-                -fx-background-radius: 999;
-                -fx-padding: 4 10;
+                -fx-background-color: white;
+                -fx-text-fill: #1370D6;
+                -fx-background-radius: 3;
+                -fx-padding: 3 8;
                 -fx-font-size: 11px; -fx-font-weight: 700;
             }
             .hero-badge-soft {
-                -fx-background-color: rgba(255,255,255,0.22);
+                -fx-background-color: rgba(255,255,255,0.25);
                 -fx-text-fill: white;
-                -fx-background-radius: 999;
-                -fx-padding: 4 10;
+                -fx-background-radius: 3;
+                -fx-padding: 3 8;
                 -fx-font-size: 11px; -fx-font-weight: 600;
             }
-            .win11-combo {
-                -fx-background-color: #FFFFFF; -fx-background-radius: 8;
-                -fx-border-color: #D6D9DE; -fx-border-radius: 8;
-                -fx-padding: 7 12; -fx-font-size: 13px; -fx-text-fill: #1A1A1A;
+
+            .pcl-combo {
+                -fx-background-color: #FFFFFF; -fx-background-radius: 4;
+                -fx-border-color: #D0D4DA; -fx-border-radius: 4;
+                -fx-padding: 6 10; -fx-font-size: 13px; -fx-text-fill: #1A1A1A;
             }
-            .win11-combo .list-cell {
+            .pcl-combo:hover { -fx-border-color: #1370D6; }
+            .pcl-combo .list-cell {
                 -fx-background-color: transparent;
                 -fx-text-fill: #1A1A1A;
                 -fx-padding: 6 10;
             }
-            .win11-combo .list-cell:hover { -fx-background-color: #E8F1FB; }
-            .win11-primary {
-                -fx-background-color: #0067C0; -fx-background-radius: 9;
-                -fx-text-fill: white; -fx-font-size: 14px; -fx-font-weight: 600;
-                -fx-padding: 10 0; -fx-cursor: hand;
-            }
-            .win11-primary:hover { -fx-background-color: #1975C5; }
-            .win11-primary:pressed { -fx-background-color: #005A9E; }
-            .win11-primary-large {
-                -fx-background-color: linear-gradient(to right, #0067C0, #2B88D8);
-                -fx-background-radius: 12;
-                -fx-text-fill: white; -fx-font-size: 17px; -fx-font-weight: 700;
-                -fx-cursor: hand;
-                -fx-effect: dropshadow(gaussian, rgba(0,103,192,0.32), 16, 0, 0, 5);
-            }
-            .win11-primary-large:hover {
-                -fx-background-color: linear-gradient(to right, #1975C5, #3B9EFF);
-            }
-            .win11-primary-large:pressed {
-                -fx-background-color: linear-gradient(to right, #005A9E, #1975C5);
-            }
-            .win11-secondary {
-                -fx-background-color: #FFFFFF; -fx-background-radius: 9;
-                -fx-border-color: #D6D9DE; -fx-border-radius: 9;
-                -fx-text-fill: #1A1A1A; -fx-font-size: 13px;
+            .pcl-combo .list-cell:hover { -fx-background-color: #E6F0FA; }
+            .pcl-combo .list-cell:selected { -fx-background-color: #1370D6; -fx-text-fill: white; }
+
+            .pcl-primary {
+                -fx-background-color: #1370D6; -fx-background-radius: 4;
+                -fx-text-fill: white; -fx-font-size: 13px; -fx-font-weight: 600;
                 -fx-padding: 9 0; -fx-cursor: hand;
             }
-            .win11-secondary:hover { -fx-background-color: #F7F9FC; }
+            .pcl-primary:hover { -fx-background-color: #0F5BB5; }
+            .pcl-primary:pressed { -fx-background-color: #0C4A96; }
+            .pcl-primary:disabled { -fx-opacity: 0.55; }
+
+            .pcl-launch-btn {
+                -fx-background-color: #1370D6;
+                -fx-background-radius: 6;
+                -fx-text-fill: white;
+                -fx-font-size: 18px;
+                -fx-font-weight: 800;
+                -fx-cursor: hand;
+                -fx-effect: dropshadow(gaussian, rgba(19,112,214,0.38), 14, 0, 0, 5);
+            }
+            .pcl-launch-btn:hover { -fx-background-color: #0F5BB5; }
+            .pcl-launch-btn:pressed { -fx-background-color: #0C4A96; }
+            .pcl-launch-btn:disabled { -fx-opacity: 0.6; }
+
+            .pcl-secondary {
+                -fx-background-color: #FFFFFF; -fx-background-radius: 4;
+                -fx-border-color: #D0D4DA; -fx-border-radius: 4;
+                -fx-text-fill: #333333; -fx-font-size: 13px;
+                -fx-padding: 8 0; -fx-cursor: hand;
+            }
+            .pcl-secondary:hover { -fx-background-color: #F2F6FB; -fx-border-color: #1370D6; }
+            .pcl-secondary:pressed { -fx-background-color: #E6F0FA; }
+
             .icon-button {
-                -fx-background-color: #FFFFFF; -fx-background-radius: 8;
-                -fx-border-color: #D6D9DE; -fx-border-radius: 8;
-                -fx-padding: 8; -fx-cursor: hand;
+                -fx-background-color: #FFFFFF; -fx-background-radius: 4;
+                -fx-border-color: #D0D4DA; -fx-border-radius: 4;
+                -fx-padding: 7; -fx-cursor: hand;
             }
-            .icon-button:hover { -fx-background-color: #F7F9FC; }
-            .win11-status { -fx-font-size: 11px; -fx-text-fill: #777777; }
-            .mod-title { -fx-font-size: 15px; -fx-font-weight: 700; -fx-text-fill: #1A1A1A; }
-            .mod-author { -fx-font-size: 12px; -fx-text-fill: #0067C0; }
-            .mod-desc { -fx-font-size: 12px; -fx-text-fill: #555555; -fx-line-spacing: 3; }
-            .form-label { -fx-font-size: 12px; -fx-text-fill: #555555; }
-            .text-field-win11 {
-                -fx-background-color: #FFFFFF; -fx-background-radius: 8;
-                -fx-border-color: #D6D9DE; -fx-border-radius: 8;
-                -fx-padding: 8 12; -fx-font-size: 13px;
+            .icon-button:hover { -fx-background-color: #F2F6FB; -fx-border-color: #1370D6; }
+
+            .pcl-status { -fx-font-size: 11px; -fx-text-fill: #7A7F86; }
+
+            .text-field-pcl {
+                -fx-background-color: #FFFFFF; -fx-background-radius: 4;
+                -fx-border-color: #D0D4DA; -fx-border-radius: 4;
+                -fx-padding: 7 10; -fx-font-size: 13px;
             }
-            .check-box-win11 { -fx-font-size: 13px; -fx-text-fill: #1A1A1A; }
-            .progress-bar-win11 .track {
-                -fx-background-color: #E6E8EB;
-                -fx-background-radius: 4;
+            .text-field-pcl:focused { -fx-border-color: #1370D6; }
+
+            .check-box-pcl { -fx-font-size: 13px; -fx-text-fill: #1A1A1A; }
+
+            .progress-bar-pcl .track {
+                -fx-background-color: #E3E5E8;
+                -fx-background-radius: 3;
             }
-            .progress-bar-win11 .bar {
-                -fx-background-color: linear-gradient(to right, #0067C0, #3B9EFF);
-                -fx-background-radius: 4;
+            .progress-bar-pcl .bar {
+                -fx-background-color: #1370D6;
+                -fx-background-radius: 3;
                 -fx-background-insets: 0;
+            }
+
+            .mod-list-view {
+                -fx-background-color: transparent;
+                -fx-border-color: transparent;
+                -fx-padding: 0;
+            }
+            .mod-list-view .viewport {
+                -fx-background-color: transparent;
+            }
+            .mod-list-view .list-cell {
+                -fx-background-color: transparent;
+                -fx-padding: 4 0;
+            }
+            .mod-list-view .list-cell:filled:hover {
+                -fx-background-color: #EAF3FC;
+                -fx-background-radius: 6;
+            }
+            .mod-list-view .list-cell:filled:selected {
+                -fx-background-color: #E6F0FA;
+                -fx-background-radius: 6;
+            }
+            .mod-list-cell-card {
+                -fx-background-color: #FFFFFF;
+                -fx-background-radius: 6;
+                -fx-border-color: #E3E5E8;
+                -fx-border-radius: 6;
+                -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.04), 4, 0, 0, 1);
             }
             """;
 

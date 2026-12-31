@@ -3,9 +3,11 @@ package com.launcher;
 import com.google.gson.*;
 import java.io.*;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
@@ -20,6 +22,8 @@ import java.util.zip.ZipInputStream;
 public class Downloader {
     private static final String BMCLAPI_ROOT = "https://bmclapi2.bangbang93.com";
     private static final String FABRIC_META   = "https://meta.fabricmc.net";
+    private static final String MODRINTH_API  = "https://api.modrinth.com/v2";
+    private static final String MODRINTH_UA   = "CreateWorldLauncher/0.1.0-beta (https://github.com/McWuBei/create-world-launcher)";
     private static final int MAX_RETRY   = 3;
     private static final int CONCURRENCY = 16;
 
@@ -33,6 +37,8 @@ public class Downloader {
     public Downloader(Path gameDir) {
         this.gameDir = gameDir;
     }
+
+    // ==================== 版本清单 ====================
 
     public JsonObject fetchVersionManifest() throws Exception {
         return gson.fromJson(getString(BMCLAPI_ROOT + "/mc/game/version_manifest_v2.json"), JsonObject.class);
@@ -53,6 +59,8 @@ public class Downloader {
         }
         return out;
     }
+
+    // ==================== 下载原版 / 依赖 / 资源 ====================
 
     public void downloadVersion(String versionId, Consumer<String> progress) throws Exception {
         JsonObject versionJson = resolveVersion(versionId);
@@ -92,11 +100,6 @@ public class Downloader {
         return json;
     }
 
-    /**
-     * 本地优先 + 网络兜底。
-     * 子版本（Fabric/Quilt/Forge/NeoForge）的 JSON 是启动器本地生成的，
-     * BMCLAPI 上不存在，必须从本地读；原版仍优先走网络拿最新。
-     */
     private JsonObject fetchVersionJson(String versionId) throws Exception {
         Path localJson = gameDir.resolve("versions").resolve(versionId).resolve(versionId + ".json");
 
@@ -357,12 +360,37 @@ public class Downloader {
         throw new IOException("请求失败: " + url, last);
     }
 
+    /** Modrinth 请求需要 User-Agent 头 */
+    private String getModrinthString(String url) throws Exception {
+        Exception last = null;
+        for (int i = 1; i <= MAX_RETRY; i++) {
+            try {
+                HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                        .timeout(Duration.ofSeconds(30))
+                        .header("User-Agent", MODRINTH_UA)
+                        .header("Accept", "application/json")
+                        .GET()
+                        .build();
+                HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+                if (resp.statusCode() / 100 != 2) {
+                    throw new IOException("HTTP " + resp.statusCode() + " -> " + url);
+                }
+                return resp.body();
+            } catch (Exception e) {
+                last = e;
+                if (i < MAX_RETRY) Thread.sleep(500L * i);
+            }
+        }
+        throw new IOException("Modrinth 请求失败: " + url, last);
+    }
+
     private DownloadTask task(JsonObject meta, Path target) {
         return new DownloadTask(rewriteUrl(meta.get("url").getAsString()), target,
                 meta.has("sha1") ? meta.get("sha1").getAsString() : null);
     }
 
     private String rewriteUrl(String url) {
+        // 不重写 Fabric Maven 和 Modrinth CDN
         return url.replace("https://launchermeta.mojang.com", BMCLAPI_ROOT)
                 .replace("https://piston-meta.mojang.com", BMCLAPI_ROOT)
                 .replace("https://piston-data.mojang.com", BMCLAPI_ROOT)
@@ -389,6 +417,8 @@ public class Downloader {
         String os = System.getProperty("os.name").toLowerCase();
         return os.contains("win") ? "windows" : os.contains("mac") ? "osx" : "linux";
     }
+
+    // ==================== Natives 解压 ====================
 
     public void extractNatives(JsonObject versionJson, String versionId) throws Exception {
         Path nativesDir = gameDir.resolve("versions").resolve(versionId).resolve("natives");
@@ -472,7 +502,127 @@ public class Downloader {
         return fabricId;
     }
 
-    // ==================== 模组下载 ====================
+    // ==================== Modrinth 模组搜索与下载（不依赖 mcdl） ====================
+
+    private static String enc(String s) {
+        return URLEncoder.encode(s == null ? "" : s, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    public List<JsonObject> searchMods(String query, String mcVersion, String loader) throws Exception {
+        List<String> facets = new ArrayList<>();
+        facets.add("[\"project_type:mod\"]");
+        if (mcVersion != null && !mcVersion.isBlank()) {
+            facets.add("[\"versions:" + mcVersion + "\"]");
+        }
+        if (loader != null && !loader.isBlank() && !"any".equalsIgnoreCase(loader)) {
+            facets.add("[\"categories:" + loader + "\"]");
+        }
+        String facetsParam = "[" + String.join(",", facets) + "]";
+        String url = MODRINTH_API + "/search?query=" + enc(query) + "&limit=20&facets=" + enc(facetsParam);
+
+        JsonObject root = JsonParser.parseString(getModrinthString(url)).getAsJsonObject();
+        JsonArray hits = root.getAsJsonArray("hits");
+        List<JsonObject> out = new ArrayList<>();
+        if (hits != null) {
+            for (JsonElement el : hits) {
+                if (el.isJsonObject()) out.add(el.getAsJsonObject());
+            }
+        }
+        return out;
+    }
+
+    public List<JsonObject> getModVersions(String projectId, String mcVersion, String loader) throws Exception {
+        StringBuilder url = new StringBuilder(MODRINTH_API)
+                .append("/project/").append(enc(projectId)).append("/version");
+        List<String> params = new ArrayList<>();
+        if (mcVersion != null && !mcVersion.isBlank()) {
+            params.add("game_versions=" + enc("[\"" + mcVersion + "\"]"));
+        }
+        if (loader != null && !loader.isBlank() && !"any".equalsIgnoreCase(loader)) {
+            params.add("loaders=" + enc("[\"" + loader + "\"]"));
+        }
+        if (!params.isEmpty()) {
+            url.append("?").append(String.join("&", params));
+        }
+        JsonArray arr = JsonParser.parseString(getModrinthString(url.toString())).getAsJsonArray();
+        List<JsonObject> out = new ArrayList<>();
+        if (arr != null) {
+            for (JsonElement el : arr) {
+                if (el.isJsonObject()) out.add(el.getAsJsonObject());
+            }
+        }
+        return out;
+    }
+
+    public void downloadModFromModrinth(JsonObject fileObj, Consumer<String> progress) throws Exception {
+        String url = jsonStr(fileObj, "url");
+        String fileName = jsonStr(fileObj, "filename");
+        if (url.isBlank() || fileName.isBlank()) {
+            throw new IOException("Modrinth 文件信息不完整");
+        }
+        String sha1 = null;
+        if (fileObj.has("hashes") && fileObj.get("hashes").isJsonObject()) {
+            JsonObject h = fileObj.getAsJsonObject("hashes");
+            if (h.has("sha1") && !h.get("sha1").isJsonNull()) {
+                sha1 = h.get("sha1").getAsString();
+            }
+        }
+
+        Path modsDir = gameDir.resolve("mods");
+        Files.createDirectories(modsDir);
+        Path target = modsDir.resolve(fileName);
+
+        progress.accept("正在下载模组: " + fileName);
+        downloadOne(new DownloadTask(url, target, sha1));
+        progress.accept("模组已保存: " + target);
+    }
+
+    // ==================== 资源包搜索与下载（Modrinth 公开 API） ====================
+
+    public List<JsonObject> searchResourcePacks(String query, String mcVersion) throws Exception {
+        List<String> facets = new ArrayList<>();
+        facets.add("[\"project_type:resourcepack\"]");
+        if (mcVersion != null && !mcVersion.isBlank()) {
+            facets.add("[\"versions:" + mcVersion + "\"]");
+        }
+        String facetsParam = "[" + String.join(",", facets) + "]";
+        String url = MODRINTH_API + "/search?query=" + enc(query) + "&limit=20&facets=" + enc(facetsParam);
+
+        JsonObject root = JsonParser.parseString(getModrinthString(url)).getAsJsonObject();
+        JsonArray hits = root.getAsJsonArray("hits");
+        List<JsonObject> out = new ArrayList<>();
+        if (hits != null) {
+            for (JsonElement el : hits) {
+                if (el.isJsonObject()) out.add(el.getAsJsonObject());
+            }
+        }
+        return out;
+    }
+
+    public void downloadResourcePackFromModrinth(JsonObject fileObj, Consumer<String> progress) throws Exception {
+        String url = jsonStr(fileObj, "url");
+        String fileName = jsonStr(fileObj, "filename");
+        if (url.isBlank() || fileName.isBlank()) {
+            throw new IOException("Modrinth 资源包文件信息不完整");
+        }
+        String sha1 = null;
+        if (fileObj.has("hashes") && fileObj.get("hashes").isJsonObject()) {
+            JsonObject h = fileObj.getAsJsonObject("hashes");
+            if (h.has("sha1") && !h.get("sha1").isJsonNull()) {
+                sha1 = h.get("sha1").getAsString();
+            }
+        }
+
+        Path rpDir = gameDir.resolve("resourcepacks");
+        Files.createDirectories(rpDir);
+        Path target = rpDir.resolve(fileName);
+
+        progress.accept("正在下载资源包: " + fileName);
+        downloadOne(new DownloadTask(url, target, sha1));
+        progress.accept("资源包已保存: " + target);
+    }
+
+    // ==================== 兼容旧接口 / 直链模组 ====================
 
     public void downloadModFromUrl(String url, String fileName, Consumer<String> progress) throws Exception {
         Path modsDir = gameDir.resolve("mods");
@@ -483,8 +633,24 @@ public class Downloader {
         progress.accept("模组已保存: " + target);
     }
 
+    private static String jsonStr(JsonObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) return "";
+        try {
+            return obj.get(key).getAsString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private static final class DownloadTask {
-        final String url; final Path target; final String sha1;
-        DownloadTask(String url, Path target, String sha1) { this.url = url; this.target = target; this.sha1 = sha1; }
+        final String url;
+        final Path target;
+        final String sha1;
+
+        DownloadTask(String url, Path target, String sha1) {
+            this.url = url;
+            this.target = target;
+            this.sha1 = sha1;
+        }
     }
 }
